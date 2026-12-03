@@ -35,8 +35,10 @@ export default async (req) => {
       for (const qr of b.qrs) {
         const f = parse(qr);
         if (!f) { invalid.push(qr); continue; }
-        const first = await s.set(`u/${b.mode}/${enc(qr)}`, "1", { onlyIfNew: true });
-        if (!first.modified) { duplicates.push(qr); continue; }
+        const ukey = `u/${b.mode}/${enc(qr)}`;
+        if ((await s.get(ukey)) !== null) { duplicates.push(qr); continue; }
+        const first = await s.set(ukey, "1", { onlyIfNew: true });
+        if (first && first.modified === false) { duplicates.push(qr); continue; }
         const rec = { mode: b.mode, bin: String(b.bin), qr, ...f, user: String(b.user), dt: t.dt, ts: t.ts + saved };
         await s.setJSON(`d/${t.iso}/${b.mode}/${enc(qr)}`, rec);
         saved++;
