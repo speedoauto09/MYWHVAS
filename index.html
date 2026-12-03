@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pick and Put Away</title>
+<style>
+:root{--bg:#f3f5f7;--sf:#fff;--tx:#14202b;--mu:#5c6b78;--bd:#d5dce2;--ac:#0b5cab;--ok:#13795b;--er:#b3261e;--okb:#e1f4ec;--erb:#fbe4e2;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10171d;--sf:#18222b;--tx:#e8eef3;--mu:#97a6b3;--bd:#2c3945;--ac:#5aa8f0;--ok:#4cc9a0;--er:#ff8a80;--okb:#12362b;--erb:#47201d;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#10171d;--sf:#18222b;--tx:#e8eef3;--mu:#97a6b3;--bd:#2c3945;--ac:#5aa8f0;--ok:#4cc9a0;--er:#ff8a80;--okb:#12362b;--erb:#47201d;color-scheme:dark}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 "Segoe UI",system-ui,Arial,sans-serif}
+main{max-width:760px;margin:0 auto;padding:14px}
+h1{font-size:20px;margin:4px 0 12px}
+.tabs{display:flex;gap:6px;margin-bottom:12px}
+.tabs button,.mode button{flex:1;padding:12px;border:1px solid var(--bd);background:var(--sf);color:var(--tx);font:inherit;font-weight:600;border-radius:8px;cursor:pointer}
+.tabs button.on,.mode button.on{background:var(--ac);color:#fff;border-color:var(--ac)}
+.mode{display:flex;gap:6px;margin-bottom:12px}
+.card{background:var(--sf);border:1px solid var(--bd);border-radius:10px;padding:14px;margin-bottom:12px}
+.steps{display:flex;gap:6px;margin-bottom:12px}
+.step{flex:1;padding:8px;border:1px solid var(--bd);border-radius:8px;font-size:13px;color:var(--mu);background:var(--sf)}
+.step.done{border-color:var(--ok);color:var(--ok)}
+.step.cur{border-color:var(--ac);color:var(--tx);box-shadow:inset 0 0 0 1px var(--ac)}
+.step b{display:block;font-size:15px;color:var(--tx);overflow-wrap:anywhere}
+label{font-weight:600;display:block;margin-bottom:6px}
+input[type=date]{width:100%;padding:12px;font-size:17px;border:2px solid var(--ac);border-radius:8px;background:var(--bg);color:var(--tx)}
+input[type=text]{width:100%;padding:14px;font-size:18px;border:2px solid var(--ac);border-radius:8px;background:var(--bg);color:var(--tx)}
+input:focus-visible,button:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
+.msg{margin-top:10px;padding:10px 12px;border-radius:8px;font-weight:600;display:none;overflow-wrap:anywhere}
+.msg.ok{display:block;background:var(--okb);color:var(--ok)}.msg.er{display:block;background:var(--erb);color:var(--er)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.btn{padding:12px 16px;border-radius:8px;border:1px solid var(--bd);background:var(--sf);color:var(--tx);font:inherit;font-weight:600;cursor:pointer}
+.btn.pri{background:var(--ok);border-color:var(--ok);color:#fff}.btn.pri:disabled{opacity:.45;cursor:not-allowed}
+.prog{height:8px;background:var(--bd);border-radius:4px;overflow:hidden;margin:8px 0}.prog i{display:block;height:100%;background:var(--ok);width:0}
+.hint{color:var(--mu);font-size:13px}
+.wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px;white-space:nowrap}
+th,td{border:1px solid var(--bd);padding:6px 8px;text-align:left}th{background:var(--bg)}
+.tag{font-weight:700}.tag.PICK{color:var(--ac)}.tag.PUTAWAY{color:var(--ok)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.chips button{padding:6px 10px;border:1px dashed var(--bd);background:none;color:var(--mu);border-radius:14px;cursor:pointer;font-size:12px}
+.stats{display:flex;gap:8px;margin-bottom:10px}.stats div{flex:1;background:var(--sf);border:1px solid var(--bd);border-radius:8px;padding:8px;text-align:center;font-size:12px;color:var(--mu)}.stats b{display:block;font-size:22px;color:var(--tx)}
+</style>
+</head>
+<body>
+<main>
+<h1>Pick and put away</h1>
+<div class="tabs"><button id="tScan" class="on">Scan</button><button id="tRep">Details</button></div>
+
+<section id="vScan">
+  <div class="mode"><button id="mPick" class="on">Picking</button><button id="mPut">Put away</button></div>
+  <div class="steps">
+    <div class="step" id="s1">1. Bin<b id="bv">–</b></div>
+    <div class="step" id="s2">2. Employee ID<b id="ev">–</b></div>
+    <div class="step" id="s3"><span id="s3l">3. Picked qty</span><b id="cv">0</b></div>
+  </div>
+  <div class="card">
+    <label id="lab" for="scan">Scan bin</label>
+    <input id="scan" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="text" aria-describedby="msg">
+    <div id="msg" class="msg" role="status" aria-live="polite"></div>
+    <div class="hint" id="hint" style="margin-top:10px">No limit on scans. Complete when you are done.</div>
+    <div class="row">
+      <button class="btn pri" id="done" disabled>Complete</button>
+      <button class="btn" id="undo">Undo last</button>
+      <button class="btn" id="reset">Cancel session</button>
+    </div>
+    
+  </div>
+  <div class="card wrap"><table><thead><tr><th>#</th><th>EAN</th><th>Style</th><th>Grid</th><th>Master</th><th>WH</th><th>MFD</th><th>Serial</th><th>MRP</th></tr></thead><tbody id="cur"></tbody></table></div>
+</section>
+
+<section id="vRep" hidden>
+  <div class="card"><label for="dsel">Select date</label><input id="dsel" type="date"><div class="row"><button class="btn" id="dtoday">Today</button><button class="btn" id="dall">All dates</button></div></div>
+  <div class="stats"><div><b id="nP">0</b>Picked</div><div><b id="nU">0</b>Put away</div><div><b id="nR">0</b>Rejected</div></div>
+  <div class="mode"><button id="fAll" class="on">All</button><button id="fPick">Picking</button><button id="fPut">Put away</button></div>
+  <div class="card wrap"><table><thead><tr><th>Type</th><th>BIN</th><th>QR</th><th>EAN</th><th>STYLE</th><th>GRID</th><th>MASTER</th><th>WH</th><th>MFD</th><th>Serial No</th><th>MRP</th><th>USER</th><th>DATE_TIME</th></tr></thead><tbody id="rep"></tbody></table>
+  <p class="hint" id="empty">No pick or put away records for the selected date.</p></div>
+  <div class="row"><button class="btn pri" id="csv">Download CSV</button><button class="btn" id="rfr">Refresh</button></div>
+</section>
+</main>
+<script>
+(function(){
+var mode="PICK",bin="",emp="",items=[],repData=[],repRejects=0,filter="ALL",queue=Promise.resolve();
+var $=function(i){return document.getElementById(i)};
+function api(p,o){return fetch("/api"+p,o).then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.json()})}
+function beep(ok){try{var c=new (window.AudioContext||window.webkitAudioContext)(),o=c.createOscillator(),g=c.createGain();o.frequency.value=ok?880:200;g.gain.value=.08;o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+(ok?.08:.35))}catch(e){}}
+function say(t,ok,noCount){var m=$("msg");m.textContent=t;m.className="msg "+(ok?"ok":"er");beep(ok);if(!ok&&!noCount)api("/reject",{method:"POST"}).catch(function(){})}
+function stage(){return !bin?1:!emp?2:3}
+function parse(q){var p=q.split("&");if(p.length!==8||p.some(function(x){return !x.trim()}))return null;return{ean:p[0],style:p[1],grid:p[2],master:p[3],wh:p[4],mfd:p[5],serial:p[6],mrp:p[7]}}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function render(){
+ var s=stage();
+ $("bv").textContent=bin||"–";$("ev").textContent=emp||"–";$("cv").textContent=items.length;
+ $("s3l").textContent="3. "+(mode==="PICK"?"Picked qty":"Put away qty");
+ ["s1","s2","s3"].forEach(function(id,i){$(id).className="step"+(i+1<s?" done":i+1===s?" cur":"")});
+ $("lab").textContent=s===1?"Scan bin":s===2?"Scan employee ID":(mode==="PICK"?"Scan material QR to pick":"Scan material QR to put away");
+ $("done").disabled=!(s===3&&items.length>0);
+ $("done").textContent=mode==="PICK"?"Complete picking":"Complete put away";
+ $("cur").innerHTML=items.map(function(i,n){return"<tr><td>"+(n+1)+"</td><td>"+esc(i.ean)+"</td><td>"+esc(i.style)+"</td><td>"+esc(i.grid)+"</td><td>"+esc(i.master)+"</td><td>"+esc(i.wh)+"</td><td>"+esc(i.mfd)+"</td><td>"+esc(i.serial)+"</td><td>"+esc(i.mrp)+"</td></tr>"}).join("");
+ $("scan").focus();
+}
+async function submit(v){
+ v=v.trim();if(!v)return;
+ var s=stage();
+ if(s===1){bin=v.toUpperCase();say("Bin "+bin+" accepted. Now scan employee ID.",true)}
+ else if(s===2){emp=v.toUpperCase();say("Employee "+emp+" accepted. Scan the material QR.",true)}
+ else{
+  var p=parse(v);
+  if(!p){say("Rejected: not a valid material QR (needs 8 parts separated by &).",false)}
+  else if(items.some(function(i){return i.qr===v})){say("Rejected: duplicate QR. Serial "+p.serial+" is already scanned in this session.",false)}
+  else{
+   try{
+    var r=await api("/check?mode="+mode+"&qr="+encodeURIComponent(v));
+    if(r.dup)say("Rejected: duplicate QR. Serial "+p.serial+" is already saved for "+(mode==="PICK"?"picking":"put away")+" (on any device).",false);
+    else{p.qr=v;items.push(p);say("Accepted: serial "+p.serial+" ("+items.length+" scanned).",true)}
+   }catch(e){say("No connection. This scan was not accepted. Scan it again when online.",false,true)}
+  }
+ }
+ render();
+}
+$("scan").addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();var v=this.value;this.value="";queue=queue.then(function(){return submit(v)})}});
+function setMode(m){if(items.length&&!confirm("Switching mode cancels the current session. Continue?"))return;mode=m;bin="";emp="";items=[];$("msg").className="msg";$("mPick").className=m==="PICK"?"on":"";$("mPut").className=m==="PUTAWAY"?"on":"";render()}
+$("mPick").onclick=function(){setMode("PICK")};$("mPut").onclick=function(){setMode("PUTAWAY")};
+$("undo").onclick=function(){if(stage()===3&&items.length){var r=items.pop();say("Removed serial "+r.serial+".",true,true)}else if(stage()===3){emp="";say("Employee ID cleared.",true)}else if(stage()===2){bin="";say("Bin cleared.",true)}render()};
+$("reset").onclick=function(){if((bin||items.length)&&!confirm("Cancel this session and discard scans?"))return;bin="";emp="";items=[];$("msg").className="msg";render()};
+$("done").onclick=async function(){
+ if(!items.length)return;this.disabled=true;
+ try{
+  var r=await api("/save",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:mode,bin:bin,user:emp,qrs:items.map(function(i){return i.qr})})});
+  var label=mode==="PICK"?"Picked":"Put away",d=r.duplicates.length+r.invalid.length;
+  bin="";emp="";items=[];render();
+  say(label+" "+r.saved+" items saved"+(d?" ("+d+" skipped as duplicate or invalid)":"")+". Scan next bin.",true);
+ }catch(e){render();say("Not saved: no connection. Your scans are kept. Tap Complete again when online.",false,true)}
+};
+function view(r){$("vScan").hidden=r;$("vRep").hidden=!r;$("tScan").className=r?"":"on";$("tRep").className=r?"on":"";if(r)report();else $("scan").focus()}
+$("tScan").onclick=function(){view(false)};$("tRep").onclick=function(){view(true)};
+function rows(){return repData.filter(function(r){return filter==="ALL"||r.mode===filter})}
+async function report(){
+ $("empty").hidden=false;$("empty").textContent="Loading…";
+ try{var d=$("dsel").value,r=await api("/records"+(d?"?date="+d:""));repData=r.records.sort(function(a,b){return b.ts-a.ts});repRejects=r.rejects;draw()}
+ catch(e){repData=[];draw();$("empty").hidden=false;$("empty").textContent="Could not load records. Check the connection and tap Refresh."}
+}
+function draw(){
+ var R=rows();
+ $("nP").textContent=repData.filter(function(r){return r.mode==="PICK"}).length;
+ $("nU").textContent=repData.filter(function(r){return r.mode==="PUTAWAY"}).length;
+ $("nR").textContent=repRejects;$("empty").hidden=R.length>0;$("empty").textContent="No pick or put away records for the selected date.";
+ $("rep").innerHTML=R.map(function(r){return"<tr><td class='tag "+r.mode+"'>"+(r.mode==="PICK"?"Pick":"Put away")+"</td><td>"+esc(r.bin)+"</td><td>"+esc(r.qr)+"</td><td>"+esc(r.ean)+"</td><td>"+esc(r.style)+"</td><td>"+esc(r.grid)+"</td><td>"+esc(r.master)+"</td><td>"+esc(r.wh)+"</td><td>"+esc(r.mfd)+"</td><td>"+esc(r.serial)+"</td><td>"+esc(r.mrp)+"</td><td>"+esc(r.user)+"</td><td>"+esc(r.dt)+"</td></tr>"}).join("");
+}
+[["fAll","ALL"],["fPick","PICK"],["fPut","PUTAWAY"]].forEach(function(f){$(f[0]).onclick=function(){filter=f[1];["fAll","fPick","fPut"].forEach(function(x){$(x).className=x===f[0]?"on":""});draw()}});
+$("csv").onclick=function(){
+ var R=rows();if(!R.length)return;
+ var H=["TYPE","BIN","QR","EAN","STYLE","GRID","MASTER","WH","MFD","SERIAL NO","MRP","USER","DATE_TIME"];
+ var L=[H.join(",")].concat(R.map(function(r){return[r.mode,r.bin,r.qr,r.ean,r.style,r.grid,r.master,r.wh,r.mfd,r.serial,r.mrp,r.user,r.dt].map(function(x){return'"'+String(x).replace(/"/g,'""')+'"'}).join(",")}));
+ var b=new Blob([L.join("\n")],{type:"text/csv"}),a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="pick_putaway_"+($("dsel").value||"all_dates")+".csv";document.body.appendChild(a);a.click();a.remove();
+};
+function today(){var d=new Date(),z=function(n){return String(n).padStart(2,"0")};$("dsel").value=d.getFullYear()+"-"+z(d.getMonth()+1)+"-"+z(d.getDate())}
+$("dsel").onchange=report;$("rfr").onclick=report;$("dtoday").onclick=function(){today();report()};$("dall").onclick=function(){$("dsel").value="";report()};
+today();render();
+})();
+</script>
+</body>
+</html>
