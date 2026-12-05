@@ -39,6 +39,8 @@ th,td{border:1px solid var(--bd);padding:6px 8px;text-align:left}th{background:v
 .tag{font-weight:700}.tag.PICK{color:var(--ac)}.tag.PUTAWAY{color:var(--ok)}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.chips button{padding:6px 10px;border:1px dashed var(--bd);background:none;color:var(--mu);border-radius:14px;cursor:pointer;font-size:12px}
 .stats{display:flex;gap:8px;margin-bottom:10px}.stats div{flex:1;background:var(--sf);border:1px solid var(--bd);border-radius:8px;padding:8px;text-align:center;font-size:12px;color:var(--mu)}.stats b{display:block;font-size:22px;color:var(--tx)}
+.sync{font-size:13px;margin-top:10px;color:var(--mu)}.sync.warn{color:var(--er);font-weight:600}
+.st{font-weight:600;font-size:12px}.st.q{color:var(--er)}.st.s{color:var(--ok)}
 </style>
 </head>
 <body>
@@ -55,107 +57,148 @@ th,td{border:1px solid var(--bd);padding:6px 8px;text-align:left}th{background:v
   </div>
   <div class="card">
     <label id="lab" for="scan">Scan bin</label>
-    <input id="scan" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="text" aria-describedby="msg">
+    <input id="scan" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="msg">
     <div id="msg" class="msg" role="status" aria-live="polite"></div>
-    <div class="hint" id="hint" style="margin-top:10px">No limit on scans. Complete when you are done.</div>
+    <div class="sync" id="sync">Every scan is saved automatically.</div>
     <div class="row">
-      <button class="btn pri" id="done" disabled>Complete</button>
-      <button class="btn" id="undo">Undo last</button>
-      <button class="btn" id="reset">Cancel session</button>
+      <button class="btn pri" id="done" disabled>Next bin</button>
+      <button class="btn" id="undo">Back</button>
     </div>
-    
   </div>
-  <div class="card wrap"><table><thead><tr><th>#</th><th>EAN</th><th>Style</th><th>Grid</th><th>Master</th><th>WH</th><th>MFD</th><th>Serial</th><th>MRP</th></tr></thead><tbody id="cur"></tbody></table></div>
+  <div class="card wrap"><table><thead><tr><th>#</th><th>Time</th><th>Serial</th><th>EAN</th><th>Style</th><th>Grid</th><th>Master</th><th>WH</th><th>MFD</th><th>MRP</th><th>Status</th></tr></thead><tbody id="cur"></tbody></table><p class="hint" id="curnote"></p></div>
 </section>
 
 <section id="vRep" hidden>
-  <div class="card"><label for="dsel">Select date</label><input id="dsel" type="date"><div class="row"><button class="btn" id="dtoday">Today</button><button class="btn" id="dall">All dates</button></div></div>
-  <div class="stats"><div><b id="nP">0</b>Picked</div><div><b id="nU">0</b>Put away</div><div><b id="nR">0</b>Rejected</div></div>
+  <div class="card"><label for="dsel">Select date</label><input id="dsel" type="date"><div class="row"><button class="btn" id="dtoday">Today</button><button class="btn" id="dall">Last 3 days</button></div></div>
+  <div class="stats"><div><b id="nP">0</b>Picked</div><div><b id="nU">0</b>Put away</div><div><b id="nR">0</b>Rejected (this device)</div></div>
   <div class="mode"><button id="fAll" class="on">All</button><button id="fPick">Picking</button><button id="fPut">Put away</button></div>
   <div class="card wrap"><table><thead><tr><th>Type</th><th>BIN</th><th>QR</th><th>EAN</th><th>STYLE</th><th>GRID</th><th>MASTER</th><th>WH</th><th>MFD</th><th>Serial No</th><th>MRP</th><th>USER</th><th>DATE_TIME</th></tr></thead><tbody id="rep"></tbody></table>
-  <p class="hint" id="empty">No pick or put away records for the selected date.</p></div>
+  <p class="hint" id="empty"></p></div>
   <div class="row"><button class="btn pri" id="csv">Download CSV</button><button class="btn" id="rfr">Refresh</button></div>
 </section>
 </main>
 <script>
 (function(){
-var mode="PICK",bin="",emp="",items=[],repData=[],repRejects=0,filter="ALL",queue=Promise.resolve();
+var K_S="pp_session_v2",K_Q="pp_queue_v2",K_SEEN="pp_seen_v2",K_REJ="pp_rej_v2",SHOW=35,KEEP=3*864e5;
 var $=function(i){return document.getElementById(i)};
-function api(p,o){return fetch("/api"+p,o).then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.json()})}
-function beep(ok){try{var c=new (window.AudioContext||window.webkitAudioContext)(),o=c.createOscillator(),g=c.createGain();o.frequency.value=ok?880:200;g.gain.value=.08;o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+(ok?.08:.35))}catch(e){}}
-function say(t,ok,noCount){var m=$("msg");m.textContent=t;m.className="msg "+(ok?"ok":"er");beep(ok);if(!ok&&!noCount)api("/reject",{method:"POST"}).catch(function(){})}
+var mode="PICK",bin="",emp="",items=[],count=0,queue=[],seen={PICK:{},PUTAWAY:{}},inflight={},timer=null,seenT=null,filter="ALL",AC=null;
+function ld(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}}
+function sv(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
+function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,10)}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function isoLocal(){var d=new Date(),z=function(n){return String(n).padStart(2,"0")};return d.getFullYear()+"-"+z(d.getMonth()+1)+"-"+z(d.getDate())}
+/* ---- restore after refresh ---- */
+var s0=ld(K_S,null);
+if(s0){mode=s0.mode||"PICK";bin=s0.bin||"";emp=s0.emp||"";items=s0.items||[];count=s0.count||0}
+queue=ld(K_Q,[]);
+var sn=ld(K_SEEN,null),now0=Date.now();
+if(sn)["PICK","PUTAWAY"].forEach(function(m){var o=sn[m]||{};Object.keys(o).forEach(function(q){if(now0-o[q]<KEEP)seen[m][q]=o[q]})});
+queue.forEach(function(j){seen[j.mode][j.qr]=j.t});
+function pSession(){sv(K_S,{mode:mode,bin:bin,emp:emp,count:count,items:items.slice(-SHOW)})}
+function pQueue(){sv(K_Q,queue)}
+function pSeen(){clearTimeout(seenT);seenT=setTimeout(function(){sv(K_SEEN,seen)},1500)}
+window.addEventListener("pagehide",function(){sv(K_SEEN,seen)});
+/* ---- feedback ---- */
+function beep(ok){try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();var o=AC.createOscillator(),g=AC.createGain();o.frequency.value=ok?880:200;g.gain.value=.08;o.connect(g);g.connect(AC.destination);o.start();o.stop(AC.currentTime+(ok?.07:.35))}catch(e){}}
+function say(t,ok,quiet){var m=$("msg");m.textContent=t;m.className="msg "+(ok?"ok":"er");if(!quiet)beep(ok)}
+function reject(t){var r=ld(K_REJ,{}),d=isoLocal();r={[d]:(r[d]||0)+1};sv(K_REJ,r);say(t,false)}
+/* ---- scanning ---- */
 function stage(){return !bin?1:!emp?2:3}
 function parse(q){var p=q.split("&");if(p.length!==8||p.some(function(x){return !x.trim()}))return null;return{ean:p[0],style:p[1],grid:p[2],master:p[3],wh:p[4],mfd:p[5],serial:p[6],mrp:p[7]}}
-function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function inQ(cid){for(var i=0;i<queue.length;i++)if(queue[i].cid===cid)return true;return false}
+function hhmmss(t){var d=new Date(t),z=function(n){return String(n).padStart(2,"0")};return z(d.getHours())+":"+z(d.getMinutes())+":"+z(d.getSeconds())}
+function post(job){
+ inflight[job.cid]=1;
+ fetch("/api/scan",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(job)})
+ .then(function(r){if(!r.ok)throw 0;return r.json()})
+ .then(function(res){
+   delete inflight[job.cid];queue=queue.filter(function(j){return j.cid!==job.cid});pQueue();
+   if(res.status!=="ok"){
+     items=items.filter(function(i){return i.cid!==job.cid});count=Math.max(0,count-1);pSession();
+     reject(res.status==="dup"?"Duplicate: serial "+job.qr.split("&")[6]+" was already saved (earlier or on another device). Removed.":"Invalid QR removed.");
+   }
+   render();
+ })
+ .catch(function(){delete inflight[job.cid];retry();render()});
+}
+function retry(){if(timer)return;timer=setTimeout(function(){timer=null;queue.forEach(function(j){if(!inflight[j.cid])post(j)})},4000)}
+function addItem(v){
+ var p=parse(v);
+ if(!p){reject("Rejected: not a valid material QR (needs 8 parts separated by &).");return}
+ if(seen[mode][v]){reject("Rejected: duplicate QR. Serial "+p.serial+" is already scanned.");return}
+ var t=Date.now(),job={cid:uid(),mode:mode,bin:bin,user:emp,qr:v,t:t};
+ seen[mode][v]=t;pSeen();count++;
+ items.push({cid:job.cid,qr:v,f:p,t:t});if(items.length>SHOW)items.shift();
+ queue.push(job);pQueue();post(job);
+ say("Accepted: serial "+p.serial+" ("+count+")",true);
+}
+function onScan(v){
+ v=v.trim();if(!v)return;var s=stage();
+ if(s===1){bin=v.toUpperCase();say("Bin "+bin+" accepted. Scan employee ID.",true)}
+ else if(s===2){emp=v.toUpperCase();say("Employee "+emp+" accepted. Scan material QR.",true)}
+ else addItem(v);
+ pSession();render();
+}
+$("scan").addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();var v=this.value;this.value="";onScan(v)}});
 function render(){
  var s=stage();
- $("bv").textContent=bin||"–";$("ev").textContent=emp||"–";$("cv").textContent=items.length;
+ $("bv").textContent=bin||"–";$("ev").textContent=emp||"–";$("cv").textContent=count;
  $("s3l").textContent="3. "+(mode==="PICK"?"Picked qty":"Put away qty");
+ $("mPick").className=mode==="PICK"?"on":"";$("mPut").className=mode==="PUTAWAY"?"on":"";
  ["s1","s2","s3"].forEach(function(id,i){$(id).className="step"+(i+1<s?" done":i+1===s?" cur":"")});
  $("lab").textContent=s===1?"Scan bin":s===2?"Scan employee ID":(mode==="PICK"?"Scan material QR to pick":"Scan material QR to put away");
- $("done").disabled=!(s===3&&items.length>0);
- $("done").textContent=mode==="PICK"?"Complete picking":"Complete put away";
- $("cur").innerHTML=items.map(function(i,n){return"<tr><td>"+(n+1)+"</td><td>"+esc(i.ean)+"</td><td>"+esc(i.style)+"</td><td>"+esc(i.grid)+"</td><td>"+esc(i.master)+"</td><td>"+esc(i.wh)+"</td><td>"+esc(i.mfd)+"</td><td>"+esc(i.serial)+"</td><td>"+esc(i.mrp)+"</td></tr>"}).join("");
+ $("done").disabled=!bin;
+ var h="";for(var k=items.length-1;k>=0;k--){var i=items[k],f=i.f,q=inQ(i.cid);h+="<tr><td>"+(count-(items.length-1-k))+"</td><td>"+hhmmss(i.t)+"</td><td>"+esc(f.serial)+"</td><td>"+esc(f.ean)+"</td><td>"+esc(f.style)+"</td><td>"+esc(f.grid)+"</td><td>"+esc(f.master)+"</td><td>"+esc(f.wh)+"</td><td>"+esc(f.mfd)+"</td><td>"+esc(f.mrp)+"</td><td class='st "+(q?"q":"s")+"'>"+(q?"Sending…":"Saved ✓")+"</td></tr>"}
+ $("cur").innerHTML=h;
+ $("curnote").textContent=count>items.length?"Showing the last "+items.length+" of "+count+" scans for this bin.":"";
+ var sy=$("sync");if(queue.length){sy.textContent=queue.length+" scan(s) waiting to sync. Keep this page open; they will retry automatically.";sy.className="sync warn"}else{sy.textContent="Every scan is saved automatically.";sy.className="sync"}
  $("scan").focus();
 }
-async function submit(v){
- v=v.trim();if(!v)return;
- var s=stage();
- if(s===1){bin=v.toUpperCase();say("Bin "+bin+" accepted. Now scan employee ID.",true)}
- else if(s===2){emp=v.toUpperCase();say("Employee "+emp+" accepted. Scan the material QR.",true)}
- else{
-  var p=parse(v);
-  if(!p){say("Rejected: not a valid material QR (needs 8 parts separated by &).",false)}
-  else if(items.some(function(i){return i.qr===v})){say("Rejected: duplicate QR. Serial "+p.serial+" is already scanned in this session.",false)}
-  else{
-   try{
-    var r=await api("/check?mode="+mode+"&qr="+encodeURIComponent(v));
-    if(r.dup)say("Rejected: duplicate QR. Serial "+p.serial+" is already saved for "+(mode==="PICK"?"picking":"put away")+" (on any device).",false);
-    else{p.qr=v;items.push(p);say("Accepted: serial "+p.serial+" ("+items.length+" scanned).",true)}
-   }catch(e){say("No connection. This scan was not accepted. Scan it again when online.",false,true)}
-  }
- }
- render();
-}
-$("scan").addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();var v=this.value;this.value="";queue=queue.then(function(){return submit(v)})}});
-function setMode(m){if(items.length&&!confirm("Switching mode cancels the current session. Continue?"))return;mode=m;bin="";emp="";items=[];$("msg").className="msg";$("mPick").className=m==="PICK"?"on":"";$("mPut").className=m==="PUTAWAY"?"on":"";render()}
 $("mPick").onclick=function(){setMode("PICK")};$("mPut").onclick=function(){setMode("PUTAWAY")};
-$("undo").onclick=function(){if(stage()===3&&items.length){var r=items.pop();say("Removed serial "+r.serial+".",true,true)}else if(stage()===3){emp="";say("Employee ID cleared.",true)}else if(stage()===2){bin="";say("Bin cleared.",true)}render()};
-$("reset").onclick=function(){if((bin||items.length)&&!confirm("Cancel this session and discard scans?"))return;bin="";emp="";items=[];$("msg").className="msg";render()};
-$("done").onclick=async function(){
- if(!items.length)return;this.disabled=true;
- try{
-  var r=await api("/save",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:mode,bin:bin,user:emp,qrs:items.map(function(i){return i.qr})})});
-  var label=mode==="PICK"?"Picked":"Put away",d=r.duplicates.length+r.invalid.length;
-  bin="";emp="";items=[];render();
-  say(label+" "+r.saved+" items saved"+(d?" ("+d+" skipped as duplicate or invalid)":"")+". Scan next bin.",true);
- }catch(e){render();say("Not saved: no connection. Your scans are kept. Tap Complete again when online.",false,true)}
-};
+function setMode(m){if(m===mode)return;mode=m;bin="";emp="";items=[];count=0;$("msg").className="msg";pSession();render()}
+$("done").onclick=function(){var n=count;bin="";emp="";items=[];count=0;pSession();say("Bin closed ("+n+" scans saved). Scan next bin.",true);render()};
+$("undo").onclick=function(){if(emp)emp="";else bin="";pSession();$("msg").className="msg";render()};
+/* ---- details ---- */
 function view(r){$("vScan").hidden=r;$("vRep").hidden=!r;$("tScan").className=r?"":"on";$("tRep").className=r?"on":"";if(r)report();else $("scan").focus()}
 $("tScan").onclick=function(){view(false)};$("tRep").onclick=function(){view(true)};
-function rows(){return repData.filter(function(r){return filter==="ALL"||r.mode===filter})}
-async function report(){
- $("empty").hidden=false;$("empty").textContent="Loading…";
- try{var d=$("dsel").value,r=await api("/records"+(d?"?date="+d:""));repData=r.records.sort(function(a,b){return b.ts-a.ts});repRejects=r.rejects;draw()}
- catch(e){repData=[];draw();$("empty").hidden=false;$("empty").textContent="Could not load records. Check the connection and tap Refresh."}
+function qs(){var d=$("dsel").value;return d?"date="+d:""}
+var rtok=0;
+function report(){
+ var tok=++rtok;$("empty").hidden=false;$("empty").textContent="Loading…";
+ fetch("/api/recent?"+qs()+(filter==="ALL"?"":"&m="+filter)).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(r){
+  if(tok!==rtok)return;
+  $("nP").textContent=r.counts.pick;$("nU").textContent=r.counts.put;
+  var rj=ld(K_REJ,{});$("nR").textContent=rj[$("dsel").value||isoLocal()]||0;
+  var total=filter==="PICK"?r.counts.pick:filter==="PUTAWAY"?r.counts.put:r.counts.pick+r.counts.put;
+  $("rep").innerHTML=r.records.map(function(x){return"<tr><td class='tag "+x.mode+"'>"+(x.mode==="PICK"?"Pick":"Put away")+"</td><td>"+esc(x.bin)+"</td><td>"+esc(x.qr)+"</td><td>"+esc(x.ean)+"</td><td>"+esc(x.style)+"</td><td>"+esc(x.grid)+"</td><td>"+esc(x.master)+"</td><td>"+esc(x.wh)+"</td><td>"+esc(x.mfd)+"</td><td>"+esc(x.serial)+"</td><td>"+esc(x.mrp)+"</td><td>"+esc(x.user)+"</td><td>"+esc(x.dt)+"</td></tr>"}).join("");
+  $("empty").hidden=false;$("empty").textContent=r.records.length?"Showing the last "+r.records.length+" of "+total+" scans. Use Download CSV for everything on this date.":"No scans for the selected date.";
+ }).catch(function(){if(tok===rtok)$("empty").textContent="Could not load. Check the connection and tap Refresh."});
 }
-function draw(){
- var R=rows();
- $("nP").textContent=repData.filter(function(r){return r.mode==="PICK"}).length;
- $("nU").textContent=repData.filter(function(r){return r.mode==="PUTAWAY"}).length;
- $("nR").textContent=repRejects;$("empty").hidden=R.length>0;$("empty").textContent="No pick or put away records for the selected date.";
- $("rep").innerHTML=R.map(function(r){return"<tr><td class='tag "+r.mode+"'>"+(r.mode==="PICK"?"Pick":"Put away")+"</td><td>"+esc(r.bin)+"</td><td>"+esc(r.qr)+"</td><td>"+esc(r.ean)+"</td><td>"+esc(r.style)+"</td><td>"+esc(r.grid)+"</td><td>"+esc(r.master)+"</td><td>"+esc(r.wh)+"</td><td>"+esc(r.mfd)+"</td><td>"+esc(r.serial)+"</td><td>"+esc(r.mrp)+"</td><td>"+esc(r.user)+"</td><td>"+esc(r.dt)+"</td></tr>"}).join("");
-}
-[["fAll","ALL"],["fPick","PICK"],["fPut","PUTAWAY"]].forEach(function(f){$(f[0]).onclick=function(){filter=f[1];["fAll","fPick","fPut"].forEach(function(x){$(x).className=x===f[0]?"on":""});draw()}});
-$("csv").onclick=function(){
- var R=rows();if(!R.length)return;
- var H=["TYPE","BIN","QR","EAN","STYLE","GRID","MASTER","WH","MFD","SERIAL NO","MRP","USER","DATE_TIME"];
- var L=[H.join(",")].concat(R.map(function(r){return[r.mode,r.bin,r.qr,r.ean,r.style,r.grid,r.master,r.wh,r.mfd,r.serial,r.mrp,r.user,r.dt].map(function(x){return'"'+String(x).replace(/"/g,'""')+'"'}).join(",")}));
- var b=new Blob([L.join("\n")],{type:"text/csv"}),a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="pick_putaway_"+($("dsel").value||"all_dates")+".csv";document.body.appendChild(a);a.click();a.remove();
+[["fAll","ALL"],["fPick","PICK"],["fPut","PUTAWAY"]].forEach(function(f){$(f[0]).onclick=function(){filter=f[1];["fAll","fPick","fPut"].forEach(function(x){$(x).className=x===f[0]?"on":""});report()}});
+$("dsel").onchange=report;$("rfr").onclick=report;
+$("dtoday").onclick=function(){$("dsel").value=isoLocal();report()};$("dall").onclick=function(){$("dsel").value="";report()};
+$("csv").onclick=async function(){
+ var b=this,old=b.textContent;b.disabled=true;
+ try{
+  b.textContent="Preparing…";
+  var kr=await (await fetch("/api/keys?"+qs())).json(),want=filter==="PICK"?"P":filter==="PUTAWAY"?"U":null;
+  var keys=kr.keys.filter(function(k){return !want||k.split("/")[2].split("-")[1]===want});
+  if(!keys.length){$("empty").hidden=false;$("empty").textContent="Nothing to download for this selection.";return}
+  var chunks=[];for(var i=0;i<keys.length;i+=100)chunks.push(keys.slice(i,i+100));
+  var recs=[],n=0;
+  async function worker(){while(n<chunks.length){var c=chunks[n++];var r=await fetch("/api/get",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({keys:c})});if(!r.ok)throw 0;recs=recs.concat((await r.json()).records);b.textContent="Preparing… "+recs.length+"/"+keys.length}}
+  await Promise.all([worker(),worker(),worker()]);
+  recs.sort(function(a,c){return a.ts-c.ts});
+  var H=["TYPE","BIN","QR","EAN","STYLE","GRID","MASTER","WH","MFD","SERIAL NO","MRP","USER","DATE_TIME"];
+  var L=[H.join(",")].concat(recs.map(function(r){return[r.mode,r.bin,r.qr,r.ean,r.style,r.grid,r.master,r.wh,r.mfd,r.serial,r.mrp,r.user,r.dt].map(function(x){return'"'+String(x).replace(/"/g,'""')+'"'}).join(",")}));
+  var bl=new Blob([L.join("\n")],{type:"text/csv"}),a=document.createElement("a");a.href=URL.createObjectURL(bl);a.download="pick_putaway_"+($("dsel").value||"last_3_days")+".csv";document.body.appendChild(a);a.click();a.remove();
+ }catch(e){$("empty").hidden=false;$("empty").textContent="Download failed. Check the connection and try again."}
+ finally{b.textContent=old;b.disabled=false}
 };
-function today(){var d=new Date(),z=function(n){return String(n).padStart(2,"0")};$("dsel").value=d.getFullYear()+"-"+z(d.getMonth()+1)+"-"+z(d.getDate())}
-$("dsel").onchange=report;$("rfr").onclick=report;$("dtoday").onclick=function(){today();report()};$("dall").onclick=function(){$("dsel").value="";report()};
-today();render();
+$("dsel").value=isoLocal();
+render();
+if(bin||count){say("Session restored. Continue scanning.",true,true)}
+if(queue.length)queue.forEach(function(j){post(j)});
 })();
 </script>
 </body>
