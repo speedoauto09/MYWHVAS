@@ -63,6 +63,7 @@ th,td{border:1px solid var(--bd);padding:6px 8px;text-align:left}th{background:v
     <div class="row">
       <button class="btn pri" id="done" disabled>Next bin</button>
       <button class="btn" id="undo">Back</button>
+      <button class="btn" id="retry" hidden>Retry now</button>
     </div>
   </div>
   <div class="card wrap"><table><thead><tr><th>#</th><th>Time</th><th>Serial</th><th>EAN</th><th>Style</th><th>Grid</th><th>Master</th><th>WH</th><th>MFD</th><th>MRP</th><th>Status</th></tr></thead><tbody id="cur"></tbody></table><p class="hint" id="curnote"></p></div>
@@ -81,7 +82,7 @@ th,td{border:1px solid var(--bd);padding:6px 8px;text-align:left}th{background:v
 (function(){
 var K_S="pp_session_v2",K_Q="pp_queue_v2",K_SEEN="pp_seen_v2",K_REJ="pp_rej_v2",SHOW=35,KEEP=3*864e5;
 var $=function(i){return document.getElementById(i)};
-var mode="PICK",bin="",emp="",items=[],count=0,queue=[],seen={PICK:{},PUTAWAY:{}},inflight={},timer=null,seenT=null,filter="ALL",AC=null;
+var mode="PICK",bin="",emp="",items=[],count=0,queue=[],seen={PICK:{},PUTAWAY:{}},inflight={},timer=null,fails=0,lastErr="",seenT=null,filter="ALL",AC=null;
 function ld(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}}
 function sv(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,10)}
@@ -110,18 +111,25 @@ function hhmmss(t){var d=new Date(t),z=function(n){return String(n).padStart(2,"
 function post(job){
  inflight[job.cid]=1;
  fetch("/api/scan",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(job)})
- .then(function(r){if(!r.ok)throw 0;return r.json()})
- .then(function(res){
-   delete inflight[job.cid];queue=queue.filter(function(j){return j.cid!==job.cid});pQueue();
-   if(res.status!=="ok"){
-     items=items.filter(function(i){return i.cid!==job.cid});count=Math.max(0,count-1);pSession();
-     reject(res.status==="dup"?"Duplicate: serial "+job.qr.split("&")[6]+" was already saved (earlier or on another device). Removed.":"Invalid QR removed.");
-   }
-   render();
- })
- .catch(function(){delete inflight[job.cid];retry();render()});
+ .then(function(r){if(r.ok)return r.json();return r.json().catch(function(){return{}}).then(function(j){var e=new Error(j.error||("HTTP "+r.status));e.code=r.status;throw e})})
+ .then(function(res){fin(job,res)})
+ .catch(function(e){
+   delete inflight[job.cid];
+   if(e&&e.code===400){fin(job,{status:"invalid"});return}
+   fails++;lastErr=(e&&e.message)||"no connection";retry();render();
+ });
 }
-function retry(){if(timer)return;timer=setTimeout(function(){timer=null;queue.forEach(function(j){if(!inflight[j.cid])post(j)})},4000)}
+function fin(job,res){
+ delete inflight[job.cid];fails=0;lastErr="";queue=queue.filter(function(j){return j.cid!==job.cid});pQueue();
+ if(res.status!=="ok"){
+   items=items.filter(function(i){return i.cid!==job.cid});count=Math.max(0,count-1);pSession();
+   reject(res.status==="dup"?"Duplicate: serial "+job.qr.split("&")[6]+" was already saved (earlier or on another device). Removed.":"Invalid QR removed.");
+ }
+ render();
+}
+function retry(){if(timer)return;timer=setTimeout(retryNow,Math.min(1000*Math.pow(2,Math.max(0,fails-1)),8000))}
+function retryNow(){clearTimeout(timer);timer=null;queue.forEach(function(j){if(!inflight[j.cid])post(j)})}
+window.addEventListener("online",retryNow);
 function addItem(v){
  var p=parse(v);
  if(!p){reject("Rejected: not a valid material QR (needs 8 parts separated by &).");return}
@@ -151,12 +159,14 @@ function render(){
  var h="";for(var k=items.length-1;k>=0;k--){var i=items[k],f=i.f,q=inQ(i.cid);h+="<tr><td>"+(count-(items.length-1-k))+"</td><td>"+hhmmss(i.t)+"</td><td>"+esc(f.serial)+"</td><td>"+esc(f.ean)+"</td><td>"+esc(f.style)+"</td><td>"+esc(f.grid)+"</td><td>"+esc(f.master)+"</td><td>"+esc(f.wh)+"</td><td>"+esc(f.mfd)+"</td><td>"+esc(f.mrp)+"</td><td class='st "+(q?"q":"s")+"'>"+(q?"Sending…":"Saved ✓")+"</td></tr>"}
  $("cur").innerHTML=h;
  $("curnote").textContent=count>items.length?"Showing the last "+items.length+" of "+count+" scans for this bin.":"";
- var sy=$("sync");if(queue.length){sy.textContent=queue.length+" scan(s) waiting to sync. Keep this page open; they will retry automatically.";sy.className="sync warn"}else{sy.textContent="Every scan is saved automatically.";sy.className="sync"}
+ var sy=$("sync");if(queue.length){sy.textContent=queue.length+" scan(s) syncing"+(lastErr?" (problem: "+lastErr+"). Retrying automatically.":"…");sy.className=lastErr?"sync warn":"sync"}else{sy.textContent="Every scan is saved automatically.";sy.className="sync"}
+ $("retry").hidden=!(queue.length&&lastErr);
  $("scan").focus();
 }
 $("mPick").onclick=function(){setMode("PICK")};$("mPut").onclick=function(){setMode("PUTAWAY")};
 function setMode(m){if(m===mode)return;mode=m;bin="";emp="";items=[];count=0;$("msg").className="msg";pSession();render()}
 $("done").onclick=function(){var n=count;bin="";emp="";items=[];count=0;pSession();say("Bin closed ("+n+" scans saved). Scan next bin.",true);render()};
+$("retry").onclick=retryNow;
 $("undo").onclick=function(){if(emp)emp="";else bin="";pSession();$("msg").className="msg";render()};
 /* ---- details ---- */
 function view(r){$("vScan").hidden=r;$("vRep").hidden=!r;$("tScan").className=r?"":"on";$("tRep").className=r?"on":"";if(r)report();else $("scan").focus()}
